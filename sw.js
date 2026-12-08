@@ -70,7 +70,7 @@ function assetUrls(html) {
 async function cacheAssets(cache, html) {
   await Promise.all(
     assetUrls(html).map(async (u) => {
-      if (await cache.match(u)) return
+      if (await cache.match(u, { ignoreVary: true })) return
       const r = await fetch(u, { cache: 'no-store' })
       if (r.ok && r.type === 'basic') await cache.put(u, r)
     }),
@@ -89,7 +89,9 @@ async function precacheShell() {
 
 async function cacheFirst(req) {
   const cache = await caches.open(CACHE)
-  const hit = await cache.match(req, { ignoreSearch: true })
+  // ignoreVary: a server sending «Vary: Origin» (vite preview) would otherwise miss
+  // module scripts, whose requests carry an Origin header. Assets are hashed, so safe.
+  const hit = await cache.match(req, { ignoreSearch: true, ignoreVary: true })
   if (hit) return hit
   const res = await fetch(req)
   if (res.ok && res.type === 'basic') await cache.put(req, res.clone())
