@@ -43,10 +43,15 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('message', (event) => {
   const type = event.data && event.data.type
-  if (type === 'spur-has-update') {
+  if (type === 'spur-has-update' || type === 'spur-check-update') {
+    // The page asks itself, on start and when it comes back to the front. A broadcast
+    // from the navigation check can reach the page before it listens, and a resumed
+    // app on iOS makes no navigation at all: the update then showed only on the second
+    // start (feedback Martin 11.12.2026).
     event.waitUntil(
-      caches
-        .open(CACHE)
+      (type === 'spur-check-update' ? checkNow() : Promise.resolve())
+        .catch(() => undefined)
+        .then(() => caches.open(CACHE))
         .then((c) => c.match(PENDING))
         .then((p) => {
           if (p && event.source) event.source.postMessage({ type: 'spur-update' })
@@ -102,12 +107,26 @@ async function serveShell(event) {
   const cache = await caches.open(CACHE)
   const current = await cache.match(INDEX)
   if (current) {
-    event.waitUntil(checkForUpdate(cache, current.clone()).catch(() => undefined))
+    event.waitUntil(checkNow().catch(() => undefined))
     return current
   }
   const res = await fetch(INDEX, { cache: 'no-store' })
   if (res.ok && res.type === 'basic') await cache.put(INDEX, res.clone())
   return res
+}
+
+/** One check at a time: the navigation and the page's own question share it. */
+let checking = null
+function checkNow() {
+  if (!checking) {
+    checking = caches
+      .open(CACHE)
+      .then((cache) => cache.match(INDEX).then((current) => (current ? checkForUpdate(cache, current) : undefined)))
+      .finally(() => {
+        checking = null
+      })
+  }
+  return checking
 }
 
 async function checkForUpdate(cache, current) {
